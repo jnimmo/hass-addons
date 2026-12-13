@@ -111,6 +111,26 @@ claude mcp add --transport http browser https://browser.example.com/mcp \
 - Logged-in sessions persist with `persist_profile`, so Claude can act as you on any
   site you log into. Use a dedicated browser profile mindset.
 
+## Browser identity
+
+By default the browser presents itself as regular desktop Chrome on Linux, not
+as a headless/automated browser:
+
+- `User-Agent` is `Mozilla/5.0 (X11; Linux x86_64) … Chrome/<version>.0.0.0 Safari/537.36`,
+  using the real installed Chromium version, and the same string is sent by `web_fetch`.
+- Client Hints (`Sec-CH-UA*` headers and `navigator.userAgentData`) list
+  `Google Chrome` / `Chromium` instead of `HeadlessChrome`.
+- `navigator.webdriver` is `false` and `navigator.platform` is `Linux x86_64`
+  (desktop Chrome reports x86_64 on every Linux machine, so the Pi's ARM CPU isn't revealed).
+- `Accept-Language` follows the `locale` option (e.g. `en-NZ,en;q=0.9`).
+
+Known gap: the very first request of a tab opened by a link (`target=_blank`)
+can still carry the `HeadlessChrome` brand in the extended Client Hints that
+some sites ask for. Everything after that first request is correct.
+
+This changes what the browser *says* it is, not how it behaves. Sites with
+aggressive bot detection may still notice it.
+
 ## Resource use (Pi 4B)
 
 Chromium headless shell uses about 150–400 MB of RAM with a few tabs open. It launches

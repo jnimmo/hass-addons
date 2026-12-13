@@ -3,6 +3,7 @@ import { z } from "zod";
 import { config } from "./config.mjs";
 import { guardedFetch } from "./netguard.mjs";
 import { log } from "./log.mjs";
+import { identity, acceptLanguageHeader } from "./identity.mjs";
 
 // Runs in the page: tags visible interactive elements with data-mcp-ref and
 // returns the page text plus a compact element list.
@@ -434,8 +435,9 @@ export function registerTools(server, browser) {
     async ({ url, max_chars = 30000, raw }) => {
       const r = await guardedFetch(assertNavigable(url), {
         headers: {
-          "user-agent": config.userAgent || "Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36",
-          accept: "text/html,application/json,application/xml;q=0.9,*/*;q=0.8",
+          "user-agent": identity().userAgent,
+          "accept-language": acceptLanguageHeader(),
+          accept: "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.9,*/*;q=0.8",
         },
       });
       const type = String(r.headers["content-type"] || "");

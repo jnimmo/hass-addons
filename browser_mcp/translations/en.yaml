@@ -33,7 +33,7 @@ configuration:
     description: Expose the browser_evaluate tool, which runs arbitrary JavaScript in pages.
   user_agent:
     name: User agent
-    description: Override the browser user agent.
+    description: Leave empty to present as regular desktop Chrome on Linux, matching the installed Chromium version. Set to override the User-Agent string.
   locale:
     name: Locale
     description: e.g. en-NZ
