@@ -1,5 +1,6 @@
-ARG BUILD_FROM=node:22-bookworm-slim
-FROM ${BUILD_FROM}
+# Pinned here rather than via BUILD_FROM: the image needs Debian (glibc + apt)
+# for Playwright's Chromium, not the Supervisor's default Alpine base.
+FROM node:22-bookworm-slim
 
 ENV NODE_ENV=production \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \

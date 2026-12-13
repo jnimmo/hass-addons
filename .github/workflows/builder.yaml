@@ -1,8 +1,8 @@
 name: Builder
 
-env:
-  BUILD_ARGS: "--test"
-  MONITORED_FILES: "build.yaml config.yaml Dockerfile rootfs"
+# Test-builds every changed add-on that has its own Dockerfile, natively on
+# amd64 and aarch64 runners. Images are not pushed: add-ons here either use an
+# upstream image (actualbudget) or are built locally by the Supervisor.
 
 on:
   push:
@@ -12,100 +12,87 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   init:
+    name: Find changed add-ons
     runs-on: ubuntu-latest
-    name: Initialize builds
     outputs:
-      changed_addons: ${{ steps.changed_addons.outputs.addons }}
-      changed: ${{ steps.changed_addons.outputs.changed }}
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      changed: ${{ steps.matrix.outputs.changed }}
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v3.0.2
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
-      - name: Get changed files
-        id: changed_files
-        uses: jitterbit/get-changed-files@v1
-
-      - name: Find add-on directories
-        id: addons
-        uses: home-assistant/actions/helpers/find-addons@master
-
-      - name: Get changed add-ons
-        id: changed_addons
+      - name: Build matrix of changed add-ons
+        id: matrix
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
         run: |
-          declare -a changed_addons
-          for addon in ${{ steps.addons.outputs.addons }}; do
-            if [[ "${{ steps.changed_files.outputs.all }}" =~ $addon ]]; then
-              for file in ${{ env.MONITORED_FILES }}; do
-                  if [[ "${{ steps.changed_files.outputs.all }}" =~ $addon/$file ]]; then
-                    if [[ ! "${changed_addons[@]}" =~ $addon ]]; then
-                      changed_addons+=("\"${addon}\",");
-                    fi
-                  fi
-              done
-            fi
+          if [[ "$EVENT" == "pull_request" ]]; then
+            changed_files=$(git diff --name-only "origin/${BASE_REF}...HEAD")
+          elif [[ -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]]; then
+            changed_files=$(git diff --name-only "$BEFORE" "$SHA")
+          else
+            changed_files=$(git ls-files)
+          fi
+
+          matrix='{"include":[]}'
+          for config in */config.yaml; do
+            addon=$(dirname "$config")
+            [[ -f "$addon/Dockerfile" ]] || continue
+            grep -q "^${addon}/" <<< "$changed_files" || continue
+            for arch in $(yq -r '.arch[]' "$config"); do
+              case "$arch" in
+                amd64) os="ubuntu-24.04" ;;
+                aarch64) os="ubuntu-24.04-arm" ;;
+                *) echo "::notice::Skipping $addon $arch (no native runner)"; continue ;;
+              esac
+              matrix=$(jq -c --arg a "$addon" --arg arch "$arch" --arg os "$os" \
+                '.include += [{addon: $a, arch: $arch, os: $os}]' <<< "$matrix")
+            done
           done
 
-          changed=$(echo ${changed_addons[@]} | rev | cut -c 2- | rev)
-
-          if [[ -n ${changed} ]]; then
-            echo "Changed add-ons: $changed";
-            echo "::set-output name=changed::true";
-            echo "::set-output name=addons::[$changed]";
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          if [[ $(jq '.include | length' <<< "$matrix") -gt 0 ]]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
           else
-            echo "No add-on had any monitored files changed (${{ env.MONITORED_FILES }})";
+            echo "No add-on with a Dockerfile changed"
           fi
+          jq . <<< "$matrix"
+
   build:
+    name: Build ${{ matrix.addon }} (${{ matrix.arch }})
     needs: init
-    runs-on: ubuntu-latest
     if: needs.init.outputs.changed == 'true'
-    name: Build ${{ matrix.arch }} ${{ matrix.addon }} add-on
+    runs-on: ${{ matrix.os }}
     strategy:
-      matrix:
-        addon: ${{ fromJson(needs.init.outputs.changed_addons) }}
-        arch: ["aarch64", "amd64", "armhf", "armv7", "i386"]
-
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.init.outputs.matrix) }}
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v3.0.2
+      - name: Check out the repository
+        uses: actions/checkout@v6
 
-      - name: Get information
+      - name: Read add-on version
         id: info
-        uses: home-assistant/actions/helpers/info@master
-        with:
-          path: "./${{ matrix.addon }}"
+        run: echo "version=$(yq -r '.version' '${{ matrix.addon }}/config.yaml')" >> "$GITHUB_OUTPUT"
 
-      - name: Check if add-on should be built
-        id: check
-        run: |
-          if [[ "${{ steps.info.outputs.architectures }}" =~ ${{ matrix.arch }} ]]; then
-             echo "::set-output name=build_arch::true";
-             echo "::set-output name=image::$(echo ${{ steps.info.outputs.image }} | cut -d'/' -f3)";
-             if [[ -z "${{ github.head_ref }}" ]] && [[ "${{ github.event_name }}" == "push" ]]; then
-                 echo "BUILD_ARGS=" >> $GITHUB_ENV;
-             fi
-           else
-             echo "${{ matrix.arch }} is not a valid arch for ${{ matrix.addon }}, skipping build";
-             echo "::set-output name=build_arch::false";
-          fi
-
-      - name: Login to GitHub Container Registry
-        if: env.BUILD_ARGS != '--test'
-        uses: docker/login-action@v2.1.0
+      - name: Build image
+        uses: home-assistant/builder/actions/build-image@2026.09.0
         with:
-          registry: ghcr.io
-          username: ${{ github.repository_owner }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build ${{ matrix.addon }} add-on
-        if: steps.check.outputs.build_arch == 'true'
-        uses: home-assistant/builder@2022.06.2
-        with:
-          args: |
-            ${{ env.BUILD_ARGS }} \
-            --${{ matrix.arch }} \
-            --target /data/${{ matrix.addon }} \
-            --image "${{ steps.check.outputs.image }}" \
-            --docker-hub "ghcr.io/${{ github.repository_owner }}" \
-            --addon
+          arch: ${{ matrix.arch }}
+          context: ./${{ matrix.addon }}
+          image: ghcr.io/${{ github.repository_owner }}/${{ matrix.arch }}-addon-${{ matrix.addon }}
+          image-tags: test
+          version: ${{ steps.info.outputs.version }}
+          push: "false"
+          cosign: "false"
+          cache-gha-scope: ${{ matrix.addon }}-${{ matrix.arch }}
+          container-registry-password: ${{ secrets.GITHUB_TOKEN }}
