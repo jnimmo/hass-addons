@@ -1,0 +1,180 @@
+// Network guard: a tiny forward proxy that every Chromium request goes through.
+//
+// It resolves DNS itself, refuses private/loopback/link-local/CGNAT targets
+// (your LAN, Home Assistant, the Supervisor, the router admin page...) and then
+// connects to the exact address it checked, so DNS rebinding can't sneak past.
+// Because it sits at the network layer it also covers redirects, iframes,
+// fetch/XHR and WebSockets, which request interception alone would miss.
+import http from "node:http";
+import https from "node:https";
+import net from "node:net";
+import dns from "node:dns";
+import { config } from "./config.mjs";
+import { log } from "./log.mjs";
+
+const blockList = new net.BlockList();
+for (const [addr, prefix] of [
+  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8],
+  ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.0.2.0", 24],
+  ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24], ["203.0.113.0", 24],
+  ["224.0.0.0", 4], ["240.0.0.0", 4],
+]) blockList.addSubnet(addr, prefix, "ipv4");
+for (const [addr, prefix] of [
+  ["::", 128], ["::1", 128], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8],
+  ["64:ff9b::", 96], ["2001:db8::", 32],
+]) blockList.addSubnet(addr, prefix, "ipv6");
+
+export function isPrivateAddress(ip) {
+  const family = net.isIP(ip);
+  if (family === 4) return blockList.check(ip, "ipv4");
+  if (family === 6) {
+    const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+    if (mapped) return blockList.check(mapped[1], "ipv4");
+    return blockList.check(ip, "ipv6");
+  }
+  return true; // not an IP at all: treat as unsafe
+}
+
+export function isBlockedDomain(hostname) {
+  const h = hostname.toLowerCase().replace(/\.$/, "");
+  return config.blockedDomains.some((d) => h === d || h.endsWith("." + d));
+}
+
+export class BlockedError extends Error {
+  constructor(msg) {
+    super(msg);
+    this.code = "EBLOCKED";
+  }
+}
+
+// Node never calls a custom lookup() when the host is already an IP literal,
+// so every connection path must also run this check first.
+export function assertHostAllowed(hostname) {
+  const host = hostname.replace(/^\[|\]$/g, "");
+  if (isBlockedDomain(host)) throw new BlockedError(`Blocked by blocked_domains: ${host}`);
+  if (net.isIP(host) && !config.allowPrivateNetworks && isPrivateAddress(host)) {
+    throw new BlockedError(`Blocked: ${host} is a private address (allow_private_networks is off)`);
+  }
+}
+
+// Drop-in replacement for dns.lookup that enforces the policy.
+export function guardedLookup(hostname, options, callback) {
+  if (typeof options === "function") { callback = options; options = {}; }
+  if (typeof options === "number") options = { family: options };
+  const host = hostname.replace(/^\[|\]$/g, "");
+  if (isBlockedDomain(host)) {
+    return process.nextTick(callback, new BlockedError(`Blocked by blocked_domains: ${host}`));
+  }
+  dns.lookup(host, { ...options, all: true }, (err, addresses) => {
+    if (err) return callback(err);
+    if (!config.allowPrivateNetworks) {
+      const bad = addresses.find((a) => isPrivateAddress(a.address));
+      if (bad) {
+        return callback(new BlockedError(
+          `Blocked: ${host} resolves to private address ${bad.address} (allow_private_networks is off)`));
+      }
+    }
+    if (options.all) return callback(null, addresses);
+    callback(null, addresses[0].address, addresses[0].family);
+  });
+}
+
+function parseHostPort(authority, defaultPort) {
+  const m = authority.match(/^\[([^\]]+)\](?::(\d+))?$/) || authority.match(/^([^:]+)(?::(\d+))?$/);
+  if (!m) return null;
+  return { host: m[1], port: Number(m[2] || defaultPort) };
+}
+
+export async function startGuardProxy() {
+  const server = http.createServer((req, res) => {
+    // Plain-HTTP request in absolute-URI form.
+    let url;
+    try { url = new URL(req.url); } catch { res.writeHead(400).end("Bad request"); return; }
+    if (url.protocol !== "http:") { res.writeHead(400).end("Only http:// is proxied directly"); return; }
+    try { assertHostAllowed(url.hostname); } catch (e) {
+      log.debug("proxy blocked", url.host);
+      res.writeHead(403, { "content-type": "text/plain" }).end(e.message);
+      return;
+    }
+    const upstream = http.request({
+      host: url.hostname.replace(/^\[|\]$/g, ""),
+      port: url.port || 80,
+      method: req.method,
+      path: url.pathname + url.search,
+      headers: { ...req.headers, host: url.host },
+      lookup: guardedLookup,
+    }, (up) => {
+      res.writeHead(up.statusCode, up.headers);
+      up.pipe(res);
+    });
+    upstream.on("error", (e) => {
+      log.debug("proxy http error", url.host, e.message);
+      if (!res.headersSent) res.writeHead(e.code === "EBLOCKED" ? 403 : 502, { "content-type": "text/plain" });
+      res.end(e.message);
+    });
+    req.pipe(upstream);
+  });
+
+  // HTTPS and WebSocket-over-TLS arrive as CONNECT tunnels.
+  server.on("connect", (req, clientSocket, head) => {
+    const target = parseHostPort(req.url, 443);
+    if (!target) { clientSocket.end("HTTP/1.1 400 Bad Request\r\n\r\n"); return; }
+    try { assertHostAllowed(target.host); } catch (e) {
+      log.debug("proxy blocked", req.url);
+      clientSocket.end(`HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain\r\n\r\n${e.message}`);
+      return;
+    }
+    const upstream = net.connect({ host: target.host, port: target.port, lookup: guardedLookup });
+    upstream.once("connect", () => {
+      clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      if (head?.length) upstream.write(head);
+      upstream.pipe(clientSocket);
+      clientSocket.pipe(upstream);
+    });
+    upstream.on("error", (e) => {
+      log.debug("proxy connect error", req.url, e.message);
+      const status = e.code === "EBLOCKED" ? "403 Forbidden" : "502 Bad Gateway";
+      clientSocket.end(`HTTP/1.1 ${status}\r\ncontent-type: text/plain\r\n\r\n${e.message}`);
+    });
+    clientSocket.on("error", () => upstream.destroy());
+  });
+  server.on("clientError", (_e, socket) => socket.destroy());
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  log.info(`Network guard proxy on 127.0.0.1:${port} (private networks ${config.allowPrivateNetworks ? "ALLOWED" : "blocked"})`);
+  return { server, url: `http://127.0.0.1:${port}` };
+}
+
+// Guarded HTTP GET for the web_fetch tool (follows redirects, re-checking each hop).
+export function guardedFetch(rawUrl, { maxBytes = 2_000_000, timeoutMs = 20000, redirects = 5, headers = {} } = {}) {
+  return new Promise((resolve, reject) => {
+    let url;
+    try { url = new URL(rawUrl); } catch { return reject(new Error(`Invalid URL: ${rawUrl}`)); }
+    if (!["http:", "https:"].includes(url.protocol)) return reject(new Error("Only http(s) URLs are allowed"));
+    try { assertHostAllowed(url.hostname); } catch (e) { return reject(e); }
+    const mod = url.protocol === "https:" ? https : http;
+    const req = mod.get(url, { lookup: guardedLookup, timeout: timeoutMs, headers }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        if (redirects <= 0) return reject(new Error("Too many redirects"));
+        const next = new URL(res.headers.location, url).toString();
+        return resolve(guardedFetch(next, { maxBytes, timeoutMs, redirects: redirects - 1, headers }));
+      }
+      const chunks = [];
+      let size = 0, truncated = false;
+      res.on("data", (c) => {
+        if (truncated) return;
+        size += c.length;
+        if (size > maxBytes) { truncated = true; chunks.push(c.subarray(0, c.length - (size - maxBytes))); res.destroy(); return; }
+        chunks.push(c);
+      });
+      const done = () => resolve({ url: url.toString(), status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks), truncated });
+      res.on("end", done);
+      res.on("close", done);
+      res.on("error", reject);
+    });
+    req.on("timeout", () => req.destroy(new Error("Request timed out")));
+    req.on("error", reject);
+  });
+}
