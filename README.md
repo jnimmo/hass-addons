@@ -13,6 +13,13 @@ This repository contains the following add-ons
 
 _A local-first personal finance tool, using the official Docker image._
 
+### [Browser MCP](./browser_mcp)
+
+![Supports aarch64 Architecture][aarch64-shield]
+![Supports amd64 Architecture][amd64-shield]
+
+_Headless Chromium as a remote MCP server, so Claude can browse the web from your home IP._
+
 <!--
 
 Notes to developers after forking or using the github template feature:

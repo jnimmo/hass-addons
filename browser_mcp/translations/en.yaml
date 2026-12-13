@@ -1,0 +1,46 @@
+configuration:
+  auth_token:
+    name: Auth token
+    description: Secret used in the connector URL (https://host:8787/<token>/mcp) or as a Bearer token. Leave empty to auto-generate one (shown in the log). Use 32+ random characters.
+  ssl:
+    name: HTTPS
+    description: Serve HTTPS using certificates from /ssl. Leave off when a Cloudflare tunnel (or another TLS-terminating proxy) is in front. Turn on only if you port-forward directly.
+  certfile:
+    name: Certificate file
+    description: Certificate file in /ssl (e.g. from the Let's Encrypt or DuckDNS add-on).
+  keyfile:
+    name: Private key file
+    description: Private key file in /ssl.
+  allow_private_networks:
+    name: Allow private networks
+    description: Let the browser reach LAN / localhost / Home Assistant addresses. Off by default so a malicious web page can't steer Claude into your network.
+  blocked_domains:
+    name: Blocked domains
+    description: Domains (and their subdomains) the browser may never visit.
+  persist_profile:
+    name: Persist browser profile
+    description: Keep cookies and logins in /data between restarts.
+  idle_timeout_minutes:
+    name: Idle timeout (minutes)
+    description: Close Chromium after this much inactivity to free RAM. 0 = never.
+  max_tabs:
+    name: Max tabs
+    description: Oldest tabs are closed beyond this number.
+  navigation_timeout_seconds:
+    name: Navigation timeout (seconds)
+  enable_evaluate:
+    name: Enable JavaScript tool
+    description: Expose the browser_evaluate tool, which runs arbitrary JavaScript in pages.
+  user_agent:
+    name: User agent
+    description: Leave empty to present as regular desktop Chrome on Linux, matching the installed Chromium version. Set to override the User-Agent string.
+  locale:
+    name: Locale
+    description: e.g. en-NZ
+  timezone:
+    name: Timezone
+    description: IANA timezone for the browser, e.g. Pacific/Auckland
+  log_level:
+    name: Log level
+network:
+  8787/tcp: MCP server port

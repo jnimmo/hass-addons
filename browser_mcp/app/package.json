@@ -1,0 +1,19 @@
+{
+  "name": "ha-browser-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Headless Chromium exposed as a remote MCP server (Streamable HTTP + SSE)",
+  "type": "module",
+  "main": "src/server.mjs",
+  "scripts": {
+    "start": "node src/server.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "playwright-core": "1.63.0",
+    "zod": "^3.25.76"
+  }
+}
