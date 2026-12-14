@@ -6,6 +6,7 @@
 import http from "node:http";
 import { config } from "./config.mjs";
 import { log } from "./log.mjs";
+import { listenAll } from "./listen.mjs";
 
 const SUPERVISOR_IP = "172.30.32.2";
 
@@ -90,7 +91,9 @@ export function startIngress({ browser, debug, sessionCount }) {
     }
   });
 
-  server.listen(config.ingressPort, "0.0.0.0", () => log.info(`Control panel (ingress) on port ${config.ingressPort}`));
+  listenAll(server, config.ingressPort)
+    .then((host) => log.info(`Control panel (ingress) on port ${config.ingressPort}${host === "::" ? "" : " (IPv4 only)"}`))
+    .catch((e) => log.error(`Control panel could not listen on port ${config.ingressPort}: ${e.message}`));
   return server;
 }
 

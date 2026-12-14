@@ -10,6 +10,7 @@
 import net from "node:net";
 import { config } from "./config.mjs";
 import { log } from "./log.mjs";
+import { listenAll } from "./listen.mjs";
 
 const MAX_MINUTES = 240;
 
@@ -44,10 +45,7 @@ export class DebugAccess {
 
     if (!this.server) {
       this.server = net.createServer((client) => this.#forward(client));
-      await new Promise((resolve, reject) => {
-        this.server.once("error", reject);
-        this.server.listen(config.debugPort, "0.0.0.0", resolve);
-      }).catch((e) => {
+      await listenAll(this.server, config.debugPort).catch((e) => {
         this.server = null;
         this.browser.setKeepAlive(false);
         throw new Error(`Could not open debug port ${config.debugPort}: ${e.message}`);
