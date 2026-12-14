@@ -63,6 +63,12 @@ export const config = {
   userAgent: String(pick("user_agent", "USER_AGENT", "")),
   locale: String(pick("locale", "LOCALE", "")),
   timezone: String(pick("timezone", "TZ_OVERRIDE", "")),
+  debugPort: Number(pick("debug_port", "DEBUG_PORT", 9222)),
+  debugMinutes: Number(pick("debug_minutes", "DEBUG_MINUTES", 15)),
+  cdpInternalPort: Number(env.CDP_INTERNAL_PORT || 9223),
+  ingressPort: Number(env.INGRESS_PORT || 8099),
+  // Outside Home Assistant (local dev) there is no Supervisor to proxy ingress.
+  ingressAllowAll: env.INGRESS_ALLOW_ALL === "1",
   enableEvaluate: bool(pick("enable_evaluate", "ENABLE_EVALUATE", true)),
   logLevel: String(pick("log_level", "LOG_LEVEL", "info")),
   executablePath: env.CHROMIUM_PATH || undefined,

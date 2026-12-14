@@ -20,6 +20,6 @@ RUN npm ci --omit=dev --no-audit --no-fund \
 
 COPY app/src ./src
 
-LABEL io.hass.type="addon" io.hass.version="1.0.0"
+LABEL io.hass.type="addon" io.hass.version="1.1.0"
 
 CMD ["node", "src/server.mjs"]

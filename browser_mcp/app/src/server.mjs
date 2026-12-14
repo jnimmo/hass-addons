@@ -18,13 +18,16 @@ import { log } from "./log.mjs";
 import { startGuardProxy } from "./netguard.mjs";
 import { BrowserManager } from "./browser.mjs";
 import { registerTools } from "./tools.mjs";
+import { DebugAccess } from "./debugaccess.mjs";
+import { startIngress } from "./ingress.mjs";
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 const SESSION_IDLE_MS = 60 * 60 * 1000;
 const MAX_BODY = 4 * 1024 * 1024;
 
 const guard = await startGuardProxy();
 const browser = new BrowserManager(guard.url);
+const debug = new DebugAccess(browser);
 
 function createMcpServer() {
   const server = new McpServer(
@@ -213,6 +216,8 @@ setInterval(() => {
   }
 }, 5 * 60 * 1000).unref();
 
+startIngress({ browser, debug, sessionCount: () => sessions.size });
+
 let httpServer;
 if (config.ssl) {
   const loadTls = () => ({ cert: fs.readFileSync(config.certfile), key: fs.readFileSync(config.keyfile) });
@@ -248,6 +253,7 @@ httpServer.listen(config.port, "0.0.0.0", () => {
 
 const shutdown = async (sig) => {
   log.info(`${sig} received, shutting down`);
+  debug.disable("shutting down");
   for (const s of sessions.values()) await s.server.close().catch(() => {});
   await browser.close();
   process.exit(0);

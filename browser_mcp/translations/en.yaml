@@ -40,7 +40,11 @@ configuration:
   timezone:
     name: Timezone
     description: IANA timezone for the browser, e.g. Pacific/Auckland
+  debug_minutes:
+    name: Remote debugging duration (minutes)
+    description: Default time remote debugging stays on after you enable it in the control panel. It always switches itself off.
   log_level:
     name: Log level
 network:
-  8787/tcp: MCP server port
+  8787/tcp: MCP server port (leave empty when using a Cloudflare tunnel)
+  9222/tcp: Remote debugging port for chrome://inspect. LAN only; it is closed unless switched on in the control panel.

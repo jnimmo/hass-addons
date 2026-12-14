@@ -18,12 +18,19 @@ export class BrowserManager {
     this.nextId = 1;
     this.currentId = null;
     this.idleTimer = null;
+    this.keepAlive = false; // set while remote debugging is on
+  }
+
+  setKeepAlive(on) {
+    this.keepAlive = on;
+    this.touch();
   }
 
   touch() {
     clearTimeout(this.idleTimer);
     if (config.idleTimeoutMinutes > 0) {
       this.idleTimer = setTimeout(() => {
+        if (this.keepAlive) return this.touch();
         log.info(`Browser idle for ${config.idleTimeoutMinutes} min, closing to free memory`);
         this.close().catch(() => {});
       }, config.idleTimeoutMinutes * 60_000);
@@ -50,6 +57,11 @@ export class BrowserManager {
       // Chromium bypasses the proxy for localhost by default. Remove that
       // exception so the guard proxy also polices loopback.
       "--proxy-bypass-list=<-loopback>",
+      // DevTools listens on the container's loopback only. It's exposed to
+      // the LAN solely while debug access is switched on (debugaccess.mjs).
+      `--remote-debugging-port=${config.cdpInternalPort}`,
+      // Desktop Chrome's DevTools (chrome://inspect) connects with this origin.
+      "--remote-allow-origins=devtools://devtools",
     ];
     const contextOptions = () => ({
       viewport: { width: 1280, height: 800 },
@@ -92,7 +104,7 @@ export class BrowserManager {
       await this.context.close().catch(() => {});
       return this.#launch(true);
     }
-    log.info(`Presenting as: ${identity().userAgent}`);
+    log.debug(`Presenting as: ${identity().userAgent}`);
     this.context.setDefaultNavigationTimeout(config.navigationTimeoutMs);
     this.context.setDefaultTimeout(Math.min(config.navigationTimeoutMs, 15000));
     this.context.on("page", (page) => this.#register(page, true));
