@@ -15,13 +15,14 @@ import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { config } from "./config.mjs";
 import { log } from "./log.mjs";
+import { listenAll } from "./listen.mjs";
 import { startGuardProxy } from "./netguard.mjs";
 import { BrowserManager } from "./browser.mjs";
 import { registerTools } from "./tools.mjs";
 import { DebugAccess } from "./debugaccess.mjs";
 import { startIngress } from "./ingress.mjs";
 
-const VERSION = "1.1.0";
+const VERSION = "1.1.1";
 const SESSION_IDLE_MS = 60 * 60 * 1000;
 const MAX_BODY = 4 * 1024 * 1024;
 
@@ -239,9 +240,10 @@ if (config.ssl) {
 httpServer.requestTimeout = 0; // SSE streams are long-lived
 httpServer.headersTimeout = 30_000;
 
-httpServer.listen(config.port, "0.0.0.0", () => {
+listenAll(httpServer, config.port).then((host) => {
   const scheme = config.ssl ? "https" : "http";
-  log.info(`ha-browser-mcp ${VERSION} listening on ${scheme}://0.0.0.0:${config.port}`);
+  log.info(`ha-browser-mcp ${VERSION} listening on ${scheme}://${host === "::" ? "[::]" : host}:${config.port}` +
+    (host === "::" ? " (IPv6 + IPv4)" : " (IPv4 only)"));
   log.info(`Streamable HTTP endpoint: ${scheme}://<your-host>:${config.port}/<token>/mcp`);
   log.info(`SSE endpoint:             ${scheme}://<your-host>:${config.port}/<token>/sse`);
   if (config.tokenGenerated) {
@@ -249,6 +251,9 @@ httpServer.listen(config.port, "0.0.0.0", () => {
     log.info("Set auth_token in the add-on configuration to choose your own.");
   }
   if (!config.ssl) log.info("ssl is off: expose this only through a TLS-terminating tunnel or proxy (e.g. Cloudflare).");
+}).catch((e) => {
+  log.error(`Could not listen on port ${config.port}: ${e.message}`);
+  process.exit(1);
 });
 
 const shutdown = async (sig) => {

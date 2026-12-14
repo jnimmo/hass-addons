@@ -19,17 +19,46 @@ for (const [addr, prefix] of [
   ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24], ["203.0.113.0", 24],
   ["224.0.0.0", 4], ["240.0.0.0", 4],
 ]) blockList.addSubnet(addr, prefix, "ipv4");
+// IPv4-mapped addresses (::ffff:a.b.c.d) are matched against the IPv4 rules
+// by BlockList itself. Ranges that embed an IPv4 address are handled in
+// embeddedIPv4() instead, so NAT64 keeps working on IPv6-only networks.
 for (const [addr, prefix] of [
-  ["::", 128], ["::1", 128], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8],
-  ["64:ff9b::", 96], ["2001:db8::", 32],
+  ["::", 128], ["::1", 128], ["fc00::", 7], ["fe80::", 10], ["fec0::", 10],
+  ["ff00::", 8], ["100::", 64], ["2001:db8::", 32], ["64:ff9b:1::", 48],
 ]) blockList.addSubnet(addr, prefix, "ipv6");
+
+// Expand an IPv6 address to its 8 16-bit groups.
+function ipv6Groups(ip) {
+  let addr = ip.toLowerCase().split("%")[0];
+  const v4tail = addr.match(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (v4tail) {
+    const [a, b, c, d] = v4tail.slice(1).map(Number);
+    addr = addr.slice(0, v4tail.index) + ((a << 8) | b).toString(16) + ":" + ((c << 8) | d).toString(16);
+  }
+  const [head, tail] = addr.split("::");
+  const h = head ? head.split(":") : [];
+  const t = tail !== undefined && tail ? tail.split(":") : [];
+  const fill = addr.includes("::") ? Array(8 - h.length - t.length).fill("0") : [];
+  return [...h, ...fill, ...t].map((g) => parseInt(g, 16));
+}
+
+// The IPv4 address carried inside NAT64, 6to4 or IPv4-compatible IPv6, if any.
+export function embeddedIPv4(ip) {
+  if (net.isIP(ip) !== 6) return null;
+  const g = ipv6Groups(ip);
+  const v4 = (hi, lo) => [hi >> 8, hi & 255, lo >> 8, lo & 255].join(".");
+  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return v4(g[6], g[7]); // NAT64 64:ff9b::/96
+  if (g[0] === 0x2002) return v4(g[1], g[2]); // 6to4 2002::/16
+  if (g.slice(0, 6).every((x) => x === 0) && (g[6] || g[7] > 1)) return v4(g[6], g[7]); // ::a.b.c.d (deprecated)
+  return null;
+}
 
 export function isPrivateAddress(ip) {
   const family = net.isIP(ip);
   if (family === 4) return blockList.check(ip, "ipv4");
   if (family === 6) {
-    const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
-    if (mapped) return blockList.check(mapped[1], "ipv4");
+    const inner = embeddedIPv4(ip);
+    if (inner) return blockList.check(inner, "ipv4");
     return blockList.check(ip, "ipv6");
   }
   return true; // not an IP at all: treat as unsafe
@@ -48,8 +77,8 @@ export function isLoopbackAddress(ip) {
   const family = net.isIP(ip);
   if (family === 4) return loopback.check(ip, "ipv4");
   if (family === 6) {
-    const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
-    return mapped ? loopback.check(mapped[1], "ipv4") : loopback.check(ip, "ipv6");
+    const inner = embeddedIPv4(ip);
+    return inner ? loopback.check(inner, "ipv4") : loopback.check(ip, "ipv6");
   }
   return false;
 }

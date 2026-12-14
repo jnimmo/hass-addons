@@ -1,5 +1,5 @@
 name: Browser MCP
-version: "1.1.0"
+version: "1.1.1"
 slug: browser_mcp
 description: Headless Chromium as a remote MCP server (HTTPS, Streamable HTTP + SSE) so Claude can browse the web from your home IP
 url: https://github.com/jnimmo/hass-addons/tree/main/browser_mcp
