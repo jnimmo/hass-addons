@@ -97,6 +97,7 @@ claude mcp add --transport http browser https://browser.example.com/mcp \
 | `max_tabs` | 6 | Oldest tabs are closed beyond this |
 | `navigation_timeout_seconds` | 30 | |
 | `enable_evaluate` | on | Expose `browser_evaluate` |
+| `debug_minutes` | 15 | How long remote debugging stays on after you enable it |
 | `user_agent`, `locale`, `timezone` | – | e.g. `en-NZ`, `Pacific/Auckland` |
 
 ## Security
@@ -110,6 +111,38 @@ claude mcp add --transport http browser https://browser.example.com/mcp \
   Only enable `allow_private_networks` if you really want that.
 - Logged-in sessions persist with `persist_profile`, so Claude can act as you on any
   site you log into. Use a dedicated browser profile mindset.
+
+## Control panel
+
+The add-on adds a **Browser MCP** page to the Home Assistant sidebar (behind your
+Home Assistant login). It shows the browser's status and open tabs, can open a
+URL in a new tab, can log the browser out of every site (clear cookies), and
+switches remote debugging on and off.
+
+## Logging in to websites (remote debugging)
+
+To let Claude use a site that needs a login, sign in once yourself through
+desktop Chrome's DevTools. The cookies are saved in the browser profile
+(`persist_profile`), so the session survives restarts.
+
+1. **One-time setup:** in *Configuration → Network*, set a host port for
+   `9222/tcp` (e.g. `9222`) and restart the add-on. The port stays closed until
+   you switch debugging on.
+2. In the **Browser MCP** sidebar panel, click **Enable**. It switches itself off
+   after `debug_minutes` (default 15). Click **Extend** for more time, or **Disable now**
+   when you're done. No restart is needed either way.
+3. Optionally type the login page's URL under *Open a page*.
+4. In desktop Chrome on the same network, open `chrome://inspect`, click
+   **Configure…** and add `<home-assistant-ip>:9222`. Use the IP address: Chrome's
+   DevTools rejects hostnames.
+5. Under **Remote Target**, click **inspect** on the tab, then log in using the live view.
+6. Disable debugging, or let it time out.
+
+**Security:** while debugging is on, anyone who can reach that port fully controls
+the browser, including every site it's logged in to. Only map the port on your LAN,
+never route it through the Cloudflare tunnel, and keep the time short. Claude can't
+switch debugging on: only the control panel can. Some sites (notably Google) refuse
+sign-in from automated browsers, and logins expire on the site's own schedule.
 
 ## Browser identity
 

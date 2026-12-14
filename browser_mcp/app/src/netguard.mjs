@@ -35,6 +35,25 @@ export function isPrivateAddress(ip) {
   return true; // not an IP at all: treat as unsafe
 }
 
+// Loopback inside the container only reaches the add-on itself (its MCP
+// server, control panel and Chromium's DevTools port), so it is refused even
+// when allow_private_networks is on.
+const loopback = new net.BlockList();
+loopback.addSubnet("127.0.0.0", 8, "ipv4");
+loopback.addSubnet("0.0.0.0", 8, "ipv4");
+loopback.addAddress("::1", "ipv6");
+loopback.addAddress("::", "ipv6");
+
+export function isLoopbackAddress(ip) {
+  const family = net.isIP(ip);
+  if (family === 4) return loopback.check(ip, "ipv4");
+  if (family === 6) {
+    const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+    return mapped ? loopback.check(mapped[1], "ipv4") : loopback.check(ip, "ipv6");
+  }
+  return false;
+}
+
 export function isBlockedDomain(hostname) {
   const h = hostname.toLowerCase().replace(/\.$/, "");
   return config.blockedDomains.some((d) => h === d || h.endsWith("." + d));
@@ -52,6 +71,9 @@ export class BlockedError extends Error {
 export function assertHostAllowed(hostname) {
   const host = hostname.replace(/^\[|\]$/g, "");
   if (isBlockedDomain(host)) throw new BlockedError(`Blocked by blocked_domains: ${host}`);
+  if (net.isIP(host) && isLoopbackAddress(host)) {
+    throw new BlockedError(`Blocked: ${host} is the add-on's own loopback address`);
+  }
   if (net.isIP(host) && !config.allowPrivateNetworks && isPrivateAddress(host)) {
     throw new BlockedError(`Blocked: ${host} is a private address (allow_private_networks is off)`);
   }
@@ -67,6 +89,8 @@ export function guardedLookup(hostname, options, callback) {
   }
   dns.lookup(host, { ...options, all: true }, (err, addresses) => {
     if (err) return callback(err);
+    const self = addresses.find((a) => isLoopbackAddress(a.address));
+    if (self) return callback(new BlockedError(`Blocked: ${host} resolves to loopback address ${self.address}`));
     if (!config.allowPrivateNetworks) {
       const bad = addresses.find((a) => isPrivateAddress(a.address));
       if (bad) {

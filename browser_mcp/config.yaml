@@ -1,5 +1,5 @@
 name: Browser MCP
-version: "1.0.0"
+version: "1.1.0"
 slug: browser_mcp
 description: Headless Chromium as a remote MCP server (HTTPS, Streamable HTTP + SSE) so Claude can browse the web from your home IP
 url: https://github.com/jnimmo/hass-addons/tree/main/browser_mcp
@@ -11,10 +11,16 @@ boot: auto
 map:
   - type: ssl
     read_only: true
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:web
+panel_title: Browser MCP
 ports:
   8787/tcp: null
+  9222/tcp: null
 ports_description:
   8787/tcp: Optional host port. Leave empty when using a Cloudflare tunnel (it connects over the internal network).
+  9222/tcp: Remote debugging (chrome://inspect). Only open while switched on in the control panel. LAN use only, never through a tunnel.
 watchdog: tcp://[HOST]:[PORT:8787]
 options:
   auth_token: ""
@@ -28,6 +34,7 @@ options:
   max_tabs: 6
   navigation_timeout_seconds: 30
   enable_evaluate: true
+  debug_minutes: 15
   log_level: info
 schema:
   auth_token: password?
@@ -42,6 +49,7 @@ schema:
   max_tabs: int(1,20)
   navigation_timeout_seconds: int(5,300)
   enable_evaluate: bool
+  debug_minutes: int(1,240)
   user_agent: str?
   locale: str?
   timezone: str?
